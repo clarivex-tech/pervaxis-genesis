@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <!-- Battle-tested whitelist-based HTML sanitization -->
-    <PackageReference Include="HtmlSanitizer" Version="8.1.870" />
+    <PackageReference Include="HtmlSanitizer" Version="9.0.967" />
     <!-- FluentValidation extensions -->
     <PackageReference Include="FluentValidation" Version="11.11.0" />
   </ItemGroup>
