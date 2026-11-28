@@ -5,6 +5,7 @@
     <Project Path="src/Pervaxis.Genesis.Caching.AWS/Pervaxis.Genesis.Caching.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.FeatureFlags.AWS/Pervaxis.Genesis.FeatureFlags.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.FileStorage.AWS/Pervaxis.Genesis.FileStorage.AWS.csproj" />
+    <Project Path="src/Pervaxis.Genesis.Integrations.Frappe/Pervaxis.Genesis.Integrations.Frappe.csproj" />
     <Project Path="src/Pervaxis.Genesis.Idempotency/Pervaxis.Genesis.Idempotency.csproj" />
     <Project Path="src/Pervaxis.Genesis.Idempotency.AWS/Pervaxis.Genesis.Idempotency.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.Messaging.AWS/Pervaxis.Genesis.Messaging.AWS.csproj" />
@@ -26,6 +27,7 @@
     <Project Path="tests/Pervaxis.Genesis.Caching.AWS.Tests/Pervaxis.Genesis.Caching.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.FeatureFlags.AWS.Tests/Pervaxis.Genesis.FeatureFlags.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.FileStorage.AWS.Tests/Pervaxis.Genesis.FileStorage.AWS.Tests.csproj" />
+    <Project Path="tests/Pervaxis.Genesis.Integrations.Frappe.Tests/Pervaxis.Genesis.Integrations.Frappe.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Idempotency.Tests/Pervaxis.Genesis.Idempotency.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Idempotency.AWS.Tests/Pervaxis.Genesis.Idempotency.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Messaging.AWS.Tests/Pervaxis.Genesis.Messaging.AWS.Tests.csproj" />
