@@ -8,11 +8,16 @@
  ************************************************************************
  */
 
+using Pervaxis.Core.Data.EntityFrameworkCore;
+
 namespace Pervaxis.Genesis.Entitlements;
 
 /// <summary>
 /// Platform admin switch: whether a module is on for a tenant. A missing row means off.
+/// Classified as shared so the tenant model validator accepts it. Tenant isolation is enforced in
+/// <see cref="EfEntitlementService"/>, which filters every query and key lookup by tenant.
 /// </summary>
+[SharedEntity]
 public sealed class TenantModuleGrant
 {
     /// <summary>Gets or sets the tenant identifier.</summary>
@@ -30,7 +35,10 @@ public sealed class TenantModuleGrant
 
 /// <summary>
 /// Tenant admin switch: whether a feature is granted to a role within a tenant. A missing row means not granted.
+/// Classified as shared so the tenant model validator accepts it. Tenant isolation is enforced in
+/// <see cref="EfEntitlementService"/>, which filters every query and key lookup by tenant.
 /// </summary>
+[SharedEntity]
 public sealed class RoleFeatureGrant
 {
     /// <summary>Gets or sets the tenant identifier.</summary>
