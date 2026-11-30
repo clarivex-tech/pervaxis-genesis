@@ -32,8 +32,15 @@ public sealed class FrappeOptions : GenesisOptionsBase
     public string BaseUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// Secrets Manager secret (ARN or name) that holds the integration user's credentials as JSON with
+    /// <c>apiKey</c> and <c>apiSecret</c> fields. Read once at startup. When set, it takes precedence over
+    /// <see cref="ApiKey"/> and <see cref="ApiSecret"/>. Use this in deployed environments.
+    /// </summary>
+    public string SecretId { get; set; } = string.Empty;
+
+    /// <summary>
     /// API key of the integration user. Frappe token auth sends <c>token {ApiKey}:{ApiSecret}</c>.
-    /// Load from Secrets Manager in deployed environments; never commit it to appsettings.
+    /// Only for local development. Deployed environments use <see cref="SecretId"/>; never commit keys to appsettings.
     /// </summary>
     public string ApiKey { get; set; } = string.Empty;
 
@@ -67,7 +74,9 @@ public sealed class FrappeOptions : GenesisOptionsBase
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(ApiKey) || string.IsNullOrWhiteSpace(ApiSecret))
+        var hasSecret = !string.IsNullOrWhiteSpace(SecretId);
+        var hasInlineCredentials = !string.IsNullOrWhiteSpace(ApiKey) && !string.IsNullOrWhiteSpace(ApiSecret);
+        if (!hasSecret && !hasInlineCredentials)
         {
             return false;
         }
