@@ -11,7 +11,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -29,8 +28,9 @@ using Pervaxis.Genesis.Integrations.Frappe.Options;
 namespace Pervaxis.Genesis.Integrations.Frappe.Providers;
 
 /// <summary>
-/// Frappe REST connector. Adds token authentication, retries, timeouts, error mapping and
-/// tracing to calls against <c>/api/resource/{doctype}</c>.
+/// Frappe REST connector. Adds retries, timeouts, error mapping and
+/// tracing to calls against <c>/api/resource/{doctype}</c>. Token authentication is added by
+/// <see cref="FrappeAuthenticationHandler"/>, which <c>AddGenesisFrappe</c> installs on the client.
 /// </summary>
 public sealed class FrappeClient : IFrappeClient
 {
@@ -79,8 +79,6 @@ public sealed class FrappeClient : IFrappeClient
         _httpClient = httpClient;
         _httpClient.BaseAddress = new Uri(settings.BaseUrl, UriKind.Absolute);
         _httpClient.Timeout = TimeSpan.FromSeconds(settings.RequestTimeoutSeconds);
-        _httpClient.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("token", $"{settings.ApiKey}:{settings.ApiSecret}");
 
         _pipeline = GenesisResiliencePipelineBuilder.BuildPipeline(settings.Resilience, _logger, "Frappe");
 

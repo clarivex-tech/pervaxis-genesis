@@ -10,6 +10,8 @@
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Pervaxis.Genesis.Integrations.Frappe.Contracts;
 using Pervaxis.Genesis.Integrations.Frappe.Options;
 using Pervaxis.Genesis.Integrations.Frappe.Providers;
@@ -55,7 +57,12 @@ public static class FrappeServiceCollectionExtensions
 
     private static IServiceCollection RegisterClient(IServiceCollection services)
     {
-        services.AddHttpClient<IFrappeClient, FrappeClient>();
+        services.TryAddSingleton<IFrappeSecretReader, SecretsManagerFrappeSecretReader>();
+        services.TryAddSingleton<IFrappeCredentialProvider, FrappeCredentialProvider>();
+        services.AddHttpClient<IFrappeClient, FrappeClient>()
+            .AddHttpMessageHandler<FrappeAuthenticationHandler>();
+        services.AddTransient<FrappeAuthenticationHandler>();
+        services.AddHostedService<FrappeCredentialsStartupCheck>();
         return services;
     }
 }

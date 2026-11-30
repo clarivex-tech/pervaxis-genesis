@@ -18,14 +18,21 @@ Generic REST connector for Frappe (`/api/resource/{doctype}`). It contains no bu
 ```json
 "Frappe": {
   "BaseUrl": "https://your-site.frappe.cloud",
-  "ApiKey": "",
-  "ApiSecret": "",
+  "SecretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:frappe-abc",
   "RequestTimeoutSeconds": 30,
   "Resilience": { "RetryCount": 3 }
 }
 ```
 
-Set `ApiKey` and `ApiSecret` from Secrets Manager in deployed environments. Never commit them.
+The credentials live in one Secrets Manager secret as JSON, with two fields:
+
+```json
+{ "apiKey": "<integration user API key>", "apiSecret": "<integration user API secret>" }
+```
+
+- **Deployed environments:** set `SecretId` (ARN or name). The connector reads the secret once at startup. A missing or malformed secret stops the host from starting, so the problem shows at deploy time, not on the first Frappe call.
+- **Local development only:** `ApiKey` and `ApiSecret` can be set directly instead. Never commit them. `SecretId` takes precedence when both are set.
+- The connector needs `IAmazonSecretsManager` in the container. The Forge print registers it.
 
 ## Registration
 
