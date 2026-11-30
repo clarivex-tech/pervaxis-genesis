@@ -9,7 +9,10 @@
  */
 
 using System.Net;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Pervaxis.Genesis.Integrations.Frappe.Extensions;
 using Pervaxis.Genesis.Base.Exceptions;
 using Pervaxis.Genesis.Integrations.Frappe.Options;
 using Pervaxis.Genesis.Integrations.Frappe.Providers;
@@ -106,6 +109,21 @@ public sealed class FrappeCredentialTests
 
         Assert.DoesNotContain("key123", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("secret456", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Startup_RejectsAnInvalidSiteUrl()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddGenesisFrappe(options =>
+        {
+            options.BaseUrl = "not a url";
+            options.ApiKey = "key123";
+            options.ApiSecret = "secret456";
+        });
+        using var host = builder.Build();
+
+        await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
     }
 
     [Fact]

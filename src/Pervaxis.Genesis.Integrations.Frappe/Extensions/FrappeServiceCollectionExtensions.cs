@@ -57,6 +57,9 @@ public static class FrappeServiceCollectionExtensions
 
     private static IServiceCollection RegisterClient(IServiceCollection services)
     {
+        services.AddOptions<FrappeOptions>()
+            .Validate(options => options.Validate(), "Invalid Frappe connector options. Check BaseUrl and the credentials source.")
+            .ValidateOnStart();
         services.TryAddSingleton<IFrappeSecretReader, SecretsManagerFrappeSecretReader>();
         services.TryAddSingleton<IFrappeCredentialProvider, FrappeCredentialProvider>();
         services.AddHttpClient<IFrappeClient, FrappeClient>()
