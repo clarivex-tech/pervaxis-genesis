@@ -35,10 +35,10 @@ public sealed class FrappeClientTests
     private static (FrappeClient Client, FakeFrappeHandler Handler) Create(FrappeOptions? options = null)
     {
         var handler = new FakeFrappeHandler();
-        var client = new FrappeClient(
-            Microsoft.Extensions.Options.Options.Create(options ?? ValidOptions()),
-            new HttpClient(handler),
-            NullLogger<FrappeClient>.Instance);
+        var optionsWrapper = Microsoft.Extensions.Options.Options.Create(options ?? ValidOptions());
+        var credentials = new FrappeCredentialProvider(optionsWrapper, new FakeFrappeSecretReader(string.Empty));
+        var httpClient = new HttpClient(new FrappeAuthenticationHandler(credentials) { InnerHandler = handler });
+        var client = new FrappeClient(optionsWrapper, httpClient, NullLogger<FrappeClient>.Instance);
         return (client, handler);
     }
 
