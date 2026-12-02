@@ -3,6 +3,8 @@
     <Project Path="src/Pervaxis.Genesis.AIAssistance.AWS/Pervaxis.Genesis.AIAssistance.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.Base/Pervaxis.Genesis.Base.csproj" />
     <Project Path="src/Pervaxis.Genesis.Caching.AWS/Pervaxis.Genesis.Caching.AWS.csproj" />
+    <Project Path="src/Pervaxis.Genesis.Usage/Pervaxis.Genesis.Usage.csproj" />
+    <Project Path="src/Pervaxis.Genesis.Usage.AWS/Pervaxis.Genesis.Usage.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.FeatureFlags.AWS/Pervaxis.Genesis.FeatureFlags.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.FileStorage.AWS/Pervaxis.Genesis.FileStorage.AWS.csproj" />
     <Project Path="src/Pervaxis.Genesis.Entitlements/Pervaxis.Genesis.Entitlements.csproj" />
@@ -26,6 +28,8 @@
     <Project Path="tests/Pervaxis.Genesis.AIAssistance.AWS.Tests/Pervaxis.Genesis.AIAssistance.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Base.Tests/Pervaxis.Genesis.Base.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Caching.AWS.Tests/Pervaxis.Genesis.Caching.AWS.Tests.csproj" />
+    <Project Path="tests/Pervaxis.Genesis.Usage.Tests/Pervaxis.Genesis.Usage.Tests.csproj" />
+    <Project Path="tests/Pervaxis.Genesis.Usage.AWS.Tests/Pervaxis.Genesis.Usage.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.FeatureFlags.AWS.Tests/Pervaxis.Genesis.FeatureFlags.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.FileStorage.AWS.Tests/Pervaxis.Genesis.FileStorage.AWS.Tests.csproj" />
     <Project Path="tests/Pervaxis.Genesis.Entitlements.Tests/Pervaxis.Genesis.Entitlements.Tests.csproj" />
