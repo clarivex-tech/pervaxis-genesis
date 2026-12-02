@@ -47,6 +47,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate pre-release tag format
+        if: github.event_name == 'release' && github.event.release.prerelease && !contains(github.ref_name, '-')
+        run: |
+          echo "GitHub pre-releases must use a SemVer pre-release tag, such as v4.0.5-rc.1." >&2
+          exit 1
+
       # ── Checkout ────────────────────────────────────────────────────────
       - name: Checkout
         uses: actions/checkout@v5
