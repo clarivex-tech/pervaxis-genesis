@@ -2,8 +2,9 @@
 # Pervaxis Genesis — NuGet Publish Workflow
 #
 # Triggers:
-#   - Push to any release/* branch (pre-release candidate publish)
-#   - Push of a version tag v*.*.* (stable release publish)
+#   - Push of a version tag v*.*.* (package publish and draft release)
+#   - Publishing a GitHub Release (package publish)
+#   - Manual dispatch
 #
 # Publish targets:
 #   - GitHub Packages (always)      — internal feed for platform consumers
@@ -21,6 +22,8 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'          # stable:     v1.2.3
       - 'v[0-9]+.[0-9]+.[0-9]+-*'         # pre-release: v1.2.3-rc.1
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version_suffix:
@@ -164,26 +167,32 @@ jobs:
           path: ./artifacts/
           retention-days: 90
 
-      # ── Create GitHub Release (stable tags only) ──────────────────────────
-      - name: Delete existing release if present
-        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
-        continue-on-error: true
+      # ── Create GitHub Release (stable tag pushes only) ────────────────────
+      - name: Check whether release already exists
+        id: existing-release
+        if: github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RELEASE_ID=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}" \
-            | jq -r '.id // empty')
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          status=$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}")
 
-          if [[ -n "$RELEASE_ID" ]]; then
-            echo "Found existing release with ID: $RELEASE_ID. Deleting..."
-            curl -X DELETE -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-              "https://api.github.com/repos/${{ github.repository }}/releases/$RELEASE_ID"
-            echo "Release deleted successfully"
+          if [[ "$status" == "200" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$status" == "404" ]]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           else
-            echo "No existing release found for tag ${{ github.ref_name }}"
+            cat "$response_file"
+            echo "Unexpected response checking release: HTTP $status" >&2
+            exit 1
           fi
 
       - name: Create GitHub Release
-        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        if: github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && steps.existing-release.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
