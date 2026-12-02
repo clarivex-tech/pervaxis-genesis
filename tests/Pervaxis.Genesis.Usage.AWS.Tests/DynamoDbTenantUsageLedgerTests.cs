@@ -1,9 +1,9 @@
 // Copyright © Clarivex Technologies. All rights reserved.
 
+using System.Globalization;
 using Amazon;
 using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
-using System.Globalization;
 using Microsoft.Extensions.Options;
 using Pervaxis.Core.Abstractions.MultiTenancy;
 using Pervaxis.Core.Abstractions.Usage;
@@ -13,8 +13,8 @@ using Pervaxis.Genesis.Usage.AWS.Providers;
 namespace Pervaxis.Genesis.Usage.AWS.Tests;
 
 /// <summary>
-/// Runs against a real DynamoDB table. It is skipped unless <c>PERVAXIS_USAGE_TABLE</c> names a table with partition key
-/// <c>tenantId</c> and sort key <c>meterMonth</c>, and AWS credentials are available.
+/// Runs against a real DynamoDB table. Each test is skipped unless <c>PERVAXIS_USAGE_TABLE</c> names a table with partition
+/// key <c>tenantId</c> and sort key <c>meterMonth</c>, and AWS credentials are available.
 /// </summary>
 public sealed class DynamoDbTenantUsageLedgerTests
 {
@@ -31,37 +31,68 @@ public sealed class DynamoDbTenantUsageLedgerTests
         }
 
         var tenantId = Guid.NewGuid().ToString("D");
-        var meterMonth = $"{Meter}#{DateTimeOffset.UtcNow:yyyy-MM}";
         using var dynamo = new AmazonDynamoDBClient(RegionEndpoint.USEast1);
-        await SeedCounterAsync(dynamo, tenantId, meterMonth, used: 8, reserved: 0);
-
         try
         {
-            var settings = new DynamoDbUsageOptions { TableName = TableName! };
-            settings.MonthlyLimits[Meter] = 10;
-            var options = Microsoft.Extensions.Options.Options.Create(settings);
-            var first = new DynamoDbTenantUsageLedger(dynamo, new FixedTenant(tenantId), options);
-            var second = new DynamoDbTenantUsageLedger(dynamo, new FixedTenant(tenantId), options);
+            await SeedCounterAsync(dynamo, tenantId, used: 8, reserved: 0);
+            var options = OptionsFor(TimeSpan.FromMinutes(15));
 
             var results = await Task.WhenAll(
-                Attempt(first),
-                Attempt(second));
+                Attempt(new DynamoDbTenantUsageLedger(dynamo, new FixedTenant(tenantId), options)),
+                Attempt(new DynamoDbTenantUsageLedger(dynamo, new FixedTenant(tenantId), options)));
 
             Assert.Equal(1, results.Count(result => result == Outcome.Succeeded));
             Assert.Equal(1, results.Count(result => result == Outcome.LimitExceeded));
 
-            var counter = await ReadCounterAsync(dynamo, tenantId, meterMonth);
+            var counter = await ReadCounterAsync(dynamo, tenantId);
             Assert.Equal(8, counter.used);
             Assert.Equal(2, counter.reserved);
         }
         finally
         {
-            await dynamo.DeleteItemAsync(TableName!, new Dictionary<string, AttributeValue>
-            {
-                ["tenantId"] = new AttributeValue { S = tenantId },
-                ["meterMonth"] = new AttributeValue { S = meterMonth },
-            });
+            await DeleteTenantItemsAsync(dynamo, tenantId);
         }
+    }
+
+    [Fact]
+    public async Task ExpiredHold_IsReleasedByTheReclaimer()
+    {
+        if (string.IsNullOrWhiteSpace(TableName))
+        {
+            return;
+        }
+
+        var tenantId = Guid.NewGuid().ToString("D");
+        using var dynamo = new AmazonDynamoDBClient(RegionEndpoint.USEast1);
+        try
+        {
+            // A one-second hold, so it expires while the test waits.
+            var ledger = new DynamoDbTenantUsageLedger(dynamo, new FixedTenant(tenantId), OptionsFor(TimeSpan.FromSeconds(1)));
+            await ledger.ReserveAsync(Meter, units: 2);
+
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            var reclaimer = new DynamoDbUsageHoldReclaimer(dynamo, OptionsFor(TimeSpan.FromSeconds(1)));
+            var reclaimed = await reclaimer.ReclaimExpiredAsync();
+
+            Assert.True(reclaimed >= 1);
+            var counter = await ReadCounterAsync(dynamo, tenantId);
+            Assert.Equal(0, counter.reserved);
+        }
+        finally
+        {
+            await DeleteTenantItemsAsync(dynamo, tenantId);
+        }
+    }
+
+    private static IOptions<DynamoDbUsageOptions> OptionsFor(TimeSpan holdLifetime)
+    {
+        var settings = new DynamoDbUsageOptions
+        {
+            TableName = TableName!,
+            ReservationTimeToLive = holdLifetime,
+        };
+        settings.MonthlyLimits[Meter] = 10;
+        return Microsoft.Extensions.Options.Options.Create(settings);
     }
 
     private static async Task<Outcome> Attempt(ITenantUsageLedger ledger)
@@ -77,7 +108,7 @@ public sealed class DynamoDbTenantUsageLedgerTests
         }
     }
 
-    private static async Task SeedCounterAsync(IAmazonDynamoDB dynamo, string tenantId, string meterMonth, long used, long reserved)
+    private static async Task SeedCounterAsync(IAmazonDynamoDB dynamo, string tenantId, long used, long reserved)
     {
         await dynamo.PutItemAsync(new PutItemRequest
         {
@@ -85,14 +116,14 @@ public sealed class DynamoDbTenantUsageLedgerTests
             Item = new Dictionary<string, AttributeValue>
             {
                 ["tenantId"] = new AttributeValue { S = tenantId },
-                ["meterMonth"] = new AttributeValue { S = meterMonth },
+                ["meterMonth"] = new AttributeValue { S = $"{Meter}#{DateTimeOffset.UtcNow:yyyy-MM}" },
                 ["used"] = new AttributeValue { N = used.ToString(CultureInfo.InvariantCulture) },
                 ["reserved"] = new AttributeValue { N = reserved.ToString(CultureInfo.InvariantCulture) },
             },
         });
     }
 
-    private static async Task<(long used, long reserved)> ReadCounterAsync(IAmazonDynamoDB dynamo, string tenantId, string meterMonth)
+    private static async Task<(long used, long reserved)> ReadCounterAsync(IAmazonDynamoDB dynamo, string tenantId)
     {
         var response = await dynamo.GetItemAsync(new GetItemRequest
         {
@@ -101,10 +132,32 @@ public sealed class DynamoDbTenantUsageLedgerTests
             Key = new Dictionary<string, AttributeValue>
             {
                 ["tenantId"] = new AttributeValue { S = tenantId },
-                ["meterMonth"] = new AttributeValue { S = meterMonth },
+                ["meterMonth"] = new AttributeValue { S = $"{Meter}#{DateTimeOffset.UtcNow:yyyy-MM}" },
             },
         });
-        return (long.Parse(response.Item["used"].N, CultureInfo.InvariantCulture), long.Parse(response.Item["reserved"].N, CultureInfo.InvariantCulture));
+        return (
+            long.Parse(response.Item["used"].N, CultureInfo.InvariantCulture),
+            long.Parse(response.Item["reserved"].N, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Removes every item the test wrote for this tenant, including hold records.</summary>
+    private static async Task DeleteTenantItemsAsync(IAmazonDynamoDB dynamo, string tenantId)
+    {
+        var query = await dynamo.QueryAsync(new QueryRequest
+        {
+            TableName = TableName!,
+            KeyConditionExpression = "tenantId = :tenant",
+            ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":tenant"] = new AttributeValue { S = tenantId } },
+        });
+
+        foreach (var item in query.Items)
+        {
+            await dynamo.DeleteItemAsync(TableName!, new Dictionary<string, AttributeValue>
+            {
+                ["tenantId"] = item["tenantId"],
+                ["meterMonth"] = item["meterMonth"],
+            });
+        }
     }
 
     private enum Outcome

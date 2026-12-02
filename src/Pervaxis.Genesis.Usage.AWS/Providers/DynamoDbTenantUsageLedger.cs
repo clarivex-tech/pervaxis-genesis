@@ -1,7 +1,6 @@
 // Copyright © Clarivex Technologies. All rights reserved.
 
 using Amazon.DynamoDBv2;
-using Amazon.DynamoDBv2.Model;
 using Microsoft.Extensions.Options;
 using Pervaxis.Core.Abstractions.MultiTenancy;
 using Pervaxis.Core.Abstractions.Usage;
@@ -10,23 +9,18 @@ using Pervaxis.Genesis.Usage.AWS.Options;
 namespace Pervaxis.Genesis.Usage.AWS.Providers;
 
 /// <summary>
-/// A DynamoDB-backed <see cref="ITenantUsageLedger"/>. Each change is a conditional write: it only succeeds when the
-/// counter still holds the values that were read, so two concurrent holds cannot both use the last units.
+/// A DynamoDB-backed <see cref="ITenantUsageLedger"/>. Every change is a transaction: the counter and its hold record move
+/// together, and the write only succeeds when both still hold the values that were read. A call that conflicts is retried.
 /// </summary>
 /// <remarks>
 /// The tenant comes from <see cref="ITenantContext"/>, which is set from the verified token. It is never a parameter.
+/// Holds that are never committed or released are freed by <see cref="DynamoDbUsageHoldReclaimer"/>.
 /// </remarks>
 public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
 {
-    private const string TenantAttribute = "tenantId";
-    private const string MeterMonthAttribute = "meterMonth";
-    private const string ExpiresAtAttribute = "expiresAt";
-    private static readonly TimeSpan RecordRetention = TimeSpan.FromDays(62);
-
-    private readonly IAmazonDynamoDB _dynamo;
     private readonly ITenantContext _tenant;
     private readonly DynamoDbUsageOptions _options;
-    private readonly TimeProvider _clock;
+    private readonly UsageHoldStore _store;
 
     /// <summary>Initializes a new instance of the <see cref="DynamoDbTenantUsageLedger"/> class.</summary>
     public DynamoDbTenantUsageLedger(
@@ -35,10 +29,10 @@ public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
         IOptions<DynamoDbUsageOptions> options,
         TimeProvider? clock = null)
     {
-        _dynamo = dynamo ?? throw new ArgumentNullException(nameof(dynamo));
+        ArgumentNullException.ThrowIfNull(dynamo);
         _tenant = tenant ?? throw new ArgumentNullException(nameof(tenant));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
-        _clock = clock ?? TimeProvider.System;
+        _store = new UsageHoldStore(dynamo, _options, clock ?? TimeProvider.System);
     }
 
     /// <inheritdoc />
@@ -52,11 +46,13 @@ public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
 
         var tenantId = CurrentTenantId();
         var limit = LimitFor(meter);
-        var meterMonth = MeterMonthKey(meter);
+        var reservationId = Guid.NewGuid();
+        var expiresAt = DateTimeOffset.UtcNow + _options.ReservationTimeToLive;
 
         for (var attempt = 1; attempt <= _options.MaxAttempts; attempt++)
         {
-            var current = await ReadAsync(tenantId, meterMonth, cancellationToken).ConfigureAwait(false);
+            var meterMonth = $"{meter}#{DateTimeOffset.UtcNow:yyyy-MM}";
+            var current = await _store.ReadCounterAsync(tenantId, meterMonth, cancellationToken).ConfigureAwait(false);
             var rules = new MonthlyUsageRules(limit, current.Used, current.Reserved);
             if (!rules.CanReserve(units))
             {
@@ -64,9 +60,10 @@ public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
             }
 
             var next = rules.Reserve(units);
-            if (await TryWriteAsync(tenantId, meterMonth, current, next, cancellationToken).ConfigureAwait(false))
+            var hold = new UsageHoldStore.HoldChange(new UsageHoldStore.HoldCreate(reservationId, meter, units, expiresAt), null);
+            if (await _store.TryApplyAsync(tenantId, meterMonth, current, next, hold, cancellationToken).ConfigureAwait(false))
             {
-                return new UsageReservation(Guid.NewGuid(), meter, units, _clock.GetUtcNow() + _options.ReservationTimeToLive);
+                return new UsageReservation(reservationId, meter, units, expiresAt);
             }
         }
 
@@ -77,36 +74,31 @@ public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
     public async Task CommitAsync(UsageReservation reservation, long actualUnits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(reservation);
-        var tenantId = CurrentTenantId();
-        var meterMonth = MeterMonthKey(reservation.Meter);
-
-        for (var attempt = 1; attempt <= _options.MaxAttempts; attempt++)
-        {
-            var current = await ReadAsync(tenantId, meterMonth, cancellationToken).ConfigureAwait(false);
-            var rules = new MonthlyUsageRules(LimitFor(reservation.Meter), current.Used, current.Reserved);
-            var next = rules.Commit(reservation.ReservedUnits, actualUnits);
-            if (await TryWriteAsync(tenantId, meterMonth, current, next, cancellationToken).ConfigureAwait(false))
-            {
-                return;
-            }
-        }
-
-        throw ConflictAfterRetries();
+        await SettleAsync(reservation, actualUnits, commit: true, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task ReleaseAsync(UsageReservation reservation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(reservation);
+        await SettleAsync(reservation, actualUnits: 0, commit: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SettleAsync(UsageReservation reservation, long actualUnits, bool commit, CancellationToken cancellationToken)
+    {
         var tenantId = CurrentTenantId();
-        var meterMonth = MeterMonthKey(reservation.Meter);
 
         for (var attempt = 1; attempt <= _options.MaxAttempts; attempt++)
         {
-            var current = await ReadAsync(tenantId, meterMonth, cancellationToken).ConfigureAwait(false);
-            var rules = new MonthlyUsageRules(LimitFor(reservation.Meter), current.Used, current.Reserved);
-            var next = rules.Release(reservation.ReservedUnits);
-            if (await TryWriteAsync(tenantId, meterMonth, current, next, cancellationToken).ConfigureAwait(false))
+            var hold = await _store.GetHoldAsync(tenantId, reservation.ReservationId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("This hold no longer exists. It was released or expired.");
+
+            var current = await _store.ReadCounterAsync(tenantId, hold.MeterMonth, cancellationToken).ConfigureAwait(false);
+            var rules = new MonthlyUsageRules(LimitFor(hold.Meter), current.Used, current.Reserved);
+            var next = commit ? rules.Commit(hold.Units, actualUnits) : rules.Release(hold.Units);
+            var change = new UsageHoldStore.HoldChange(null, hold.ReservationId);
+
+            if (await _store.TryApplyAsync(tenantId, hold.MeterMonth, current, next, change, cancellationToken).ConfigureAwait(false))
             {
                 return;
             }
@@ -130,88 +122,6 @@ public sealed class DynamoDbTenantUsageLedger : ITenantUsageLedger
             ? limit
             : throw new InvalidOperationException($"No monthly limit is configured for meter '{meter}'.");
 
-    private string MeterMonthKey(string meter) => $"{meter}#{_clock.GetUtcNow():yyyy-MM}";
-
-    private async Task<Counter> ReadAsync(string tenantId, string meterMonth, CancellationToken cancellationToken)
-    {
-        var response = await _dynamo.GetItemAsync(new GetItemRequest
-        {
-            TableName = _options.TableName,
-            ConsistentRead = true,
-            Key = new Dictionary<string, AttributeValue>
-            {
-                [TenantAttribute] = new AttributeValue { S = tenantId },
-                [MeterMonthAttribute] = new AttributeValue { S = meterMonth },
-            },
-        }, cancellationToken).ConfigureAwait(false);
-
-        if (response.Item is null || response.Item.Count == 0)
-        {
-            return Counter.Empty;
-        }
-
-        return new Counter(
-            Used: long.Parse(response.Item["used"].N, System.Globalization.CultureInfo.InvariantCulture),
-            Reserved: long.Parse(response.Item["reserved"].N, System.Globalization.CultureInfo.InvariantCulture),
-            Exists: true);
-    }
-
-    /// <summary>
-    /// Writes <paramref name="next"/> only if the stored counter still equals <paramref name="current"/>.
-    /// Returns false when another call changed it first.
-    /// </summary>
-    private async Task<bool> TryWriteAsync(
-        string tenantId,
-        string meterMonth,
-        Counter current,
-        MonthlyUsageRules next,
-        CancellationToken cancellationToken)
-    {
-        var item = new Dictionary<string, AttributeValue>
-        {
-            [TenantAttribute] = new AttributeValue { S = tenantId },
-            [MeterMonthAttribute] = new AttributeValue { S = meterMonth },
-            ["used"] = new AttributeValue { N = next.Used.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            ["reserved"] = new AttributeValue { N = next.Reserved.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            [ExpiresAtAttribute] = new AttributeValue
-            {
-                N = _clock.GetUtcNow().Add(RecordRetention).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
-            },
-        };
-
-        var request = new PutItemRequest { TableName = _options.TableName, Item = item };
-        if (current.Exists)
-        {
-            request.ConditionExpression = "#used = :used AND #reserved = :reserved";
-            request.ExpressionAttributeNames = new Dictionary<string, string> { ["#used"] = "used", ["#reserved"] = "reserved" };
-            request.ExpressionAttributeValues = new Dictionary<string, AttributeValue>
-            {
-                [":used"] = new AttributeValue { N = current.Used.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-                [":reserved"] = new AttributeValue { N = current.Reserved.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            };
-        }
-        else
-        {
-            request.ConditionExpression = "attribute_not_exists(#tenant)";
-            request.ExpressionAttributeNames = new Dictionary<string, string> { ["#tenant"] = TenantAttribute };
-        }
-
-        try
-        {
-            await _dynamo.PutItemAsync(request, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (ConditionalCheckFailedException)
-        {
-            return false;
-        }
-    }
-
     private static InvalidOperationException ConflictAfterRetries() =>
         new("Usage changed during this call. Try again.");
-
-    private readonly record struct Counter(long Used, long Reserved, bool Exists)
-    {
-        public static Counter Empty => new(0, 0, false);
-    }
 }

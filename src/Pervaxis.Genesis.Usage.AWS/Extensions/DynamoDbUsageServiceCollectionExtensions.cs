@@ -55,6 +55,7 @@ public static class DynamoDbUsageServiceCollectionExtensions
     {
         // Scoped, because the tenant comes from the request's tenant context.
         services.TryAddScoped<ITenantUsageLedger, DynamoDbTenantUsageLedger>();
+        services.TryAddSingleton<DynamoDbUsageHoldReclaimer>();
         return services;
     }
 }
