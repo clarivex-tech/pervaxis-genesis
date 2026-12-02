@@ -8,7 +8,7 @@
 #
 # Publish targets:
 #   - GitHub Packages (always)      — internal feed for platform consumers
-#   - NuGet.org (stable tags only)  — public feed, no pre-release packages
+#   - NuGet.org (version tags)       — stable and pre-release packages
 #
 # Semantic versioning is driven by Directory.Build.props <Version>.
 # This workflow does NOT bump versions — that is a manual step via PR to
@@ -148,9 +148,9 @@ jobs:
             --source "https://nuget.pkg.github.com/clarivex-tech/index.json" \
             --skip-duplicate
 
-      # ── Publish to NuGet.org (stable tags only) ───────────────────────────
+      # ── Publish to NuGet.org (all version tags) ───────────────────────────
       - name: Publish .nupkg to NuGet.org
-        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        if: github.ref_type == 'tag'
         run: |
           dotnet nuget push "./artifacts/*.nupkg" \
             --api-key ${{ secrets.NUGETORG_API_KEY }} \
@@ -158,7 +158,7 @@ jobs:
             --skip-duplicate
 
       - name: Publish .snupkg symbol packages to NuGet.org
-        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        if: github.ref_type == 'tag'
         run: |
           dotnet nuget push "./artifacts/*.snupkg" \
             --api-key ${{ secrets.NUGETORG_API_KEY }} \
