@@ -3,7 +3,7 @@
 #
 # Triggers:
 #   - Push of a version tag v*.*.* (package publish and draft release)
-#   - Publishing a GitHub Release (package publish)
+#   - Publishing or pre-releasing a GitHub Release (package publish)
 #   - Manual dispatch
 #
 # Publish targets:
@@ -23,7 +23,7 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'          # stable:     v1.2.3
       - 'v[0-9]+.[0-9]+.[0-9]+-*'         # pre-release: v1.2.3-rc.1
   release:
-    types: [published]
+    types: [published, prereleased]
   workflow_dispatch:
     inputs:
       version_suffix:
@@ -47,6 +47,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate pre-release tag format
+        if: github.event_name == 'release' && github.event.release.prerelease && !contains(github.ref_name, '-')
+        run: |
+          echo "GitHub pre-releases must use a SemVer pre-release tag, such as v4.0.5-rc.1." >&2
+          exit 1
+
       # ── Checkout ────────────────────────────────────────────────────────
       - name: Checkout
         uses: actions/checkout@v5
